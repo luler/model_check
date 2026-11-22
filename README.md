@@ -134,4 +134,21 @@ model_check/
 ## 🚀 运行方式
 
 无需安装任何环境，无需启动任何服务器：
-直接在浏览器双击打开 [`index.html`](file:///D:/dev/web_projects/model_check/index.html) 即可使用！
+直接在浏览器双击打开 [`index.html`](file:///D:/work/web_projects/model_check/index.html) 即可使用！
+
+---
+
+## 🤖 GitHub Actions 定时同步与自动发布
+
+项目内置了 GitHub Actions 定时任务 [`.github/workflows/update-detector-and-deploy.yml`](.github/workflows/update-detector-and-deploy.yml)：
+
+- **定时计划**：每天 UTC `01:00`（北京时间 `09:00`）自动执行 `python update_detector_data.py` 检查上游 LM-Detector 样本库更新；若有更新会自动提交回仓库。
+- **按需发布（可选，默认关闭）**：**仅当同时配置了 `UPLOAD_API_URL` 与 `PROJECT_CODE` 两个 Secret 时**，才会在检测到更新后自动打包纯前端静态资源为 `.zip` 并推送至后端 `POST /api/uploadProjectDirect` 接口（上传成功后再提交回仓库，避免上传失败导致漏发）；未配置时自动跳过部署步骤，不影响 Fork / 克隆仓库的正常定时同步。
+- **手动触发**：支持在 GitHub Actions 页面手动触发（可勾选 `force_deploy` 强制重新打包推送）。
+
+如需启用自动打包推送，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions -> Repository secrets** 中同时配置以下两项：
+
+| Secret 名称 | 说明 | 示例 |
+| --- | --- | --- |
+| `UPLOAD_API_URL` | 项目直传接口地址（若仅填域名会自动补全 `/api/uploadProjectDirect`） | `https://your-domain.com/api/uploadProjectDirect` |
+| `PROJECT_CODE` | 接口鉴权所需的项目标识 `code` | `your_project_code` |

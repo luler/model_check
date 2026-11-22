@@ -1,0 +1,91 @@
+name: Update Detector Data & Deploy
+
+on:
+  schedule:
+    # 每天 UTC 01:00（北京时间 09:00）自动执行一次
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: '即使指纹库无更新，也强制打包并推送到发布接口'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-detector-and-deploy
+  cancel-in-progress: false
+
+jobs:
+  update-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run update_detector_data.py
+        run: python update_detector_data.py
+
+      - name: Check for detector data updates
+        id: check
+        run: |
+          VERSION_TAG=$(python -c "import re, pathlib; m = re.search(r'js/lm_detector_data\.js\?v=([0-9A-Za-z_-]+)', pathlib.Path('index.html').read_text(encoding='utf-8')); print(m.group(1) if m else 'unknown')")
+          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$(git status --porcelain -- js/lm_detector_data.js index.html)" ]; then
+            echo "has_updates=true" >> "$GITHUB_OUTPUT"
+            echo "检测到样本库更新，最新版本: ${VERSION_TAG}"
+            git diff --stat -- js/lm_detector_data.js index.html
+          else
+            echo "has_updates=false" >> "$GITHUB_OUTPUT"
+            echo "样本库已是最新版本 (${VERSION_TAG})，无新增变更。"
+          fi
+
+      - name: Package zip and upload to project API
+        if: steps.check.outputs.has_updates == 'true' || inputs.force_deploy == true
+        env:
+          UPLOAD_API_URL: ${{ secrets.UPLOAD_API_URL }}
+          PROJECT_CODE: ${{ secrets.PROJECT_CODE }}
+        run: |
+          if [ -z "$UPLOAD_API_URL" ] || [ -z "$PROJECT_CODE" ]; then
+            echo "::notice::未同时配置 UPLOAD_API_URL 与 PROJECT_CODE，跳过打包与接口上传部署。"
+            {
+              echo "### ⏭️ 已跳过自动部署"
+              echo ""
+              echo "- **当前数据版本**: \`${{ steps.check.outputs.version_tag }}\`"
+              echo "- **原因**: 未同时配置 Secrets \`UPLOAD_API_URL\` 与 \`PROJECT_CODE\`（默认仅同步样本库数据，不触发上传部署）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python .github/scripts/deploy_project.py
+
+      - name: Commit and push updated data to repository
+        if: steps.check.outputs.has_updates == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add js/lm_detector_data.js index.html
+          git commit -m "chore: auto-update lm_detector_data (${{ steps.check.outputs.version_tag }})"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Record no-op summary
+        if: steps.check.outputs.has_updates != 'true' && inputs.force_deploy != true
+        run: |
+          {
+            echo "### ✅ 定时检查完成（无更新）"
+            echo ""
+            echo "- **当前数据版本**: \`${{ steps.check.outputs.version_tag }}\`"
+            echo "- **状态**: 上游指纹样本库暂无变化，已跳过打包与接口推送。"
+          } >> "$GITHUB_STEP_SUMMARY"
